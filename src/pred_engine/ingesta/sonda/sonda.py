@@ -68,7 +68,7 @@ def probe_headers(
             timeout=timeout,
         )
     except LlmTimeoutError:
-        _logger.exception("Timeout de la sonda de cabeceras tras %.1fs", timeout)
+        _logger.error("Timeout de la sonda de cabeceras tras %.1fs", timeout)
         raise
     diagnostico = parse_header_diagnostic(texto)
     if diagnostico.is_rejected():

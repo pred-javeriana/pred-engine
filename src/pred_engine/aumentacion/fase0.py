@@ -61,6 +61,7 @@ from pred_engine.aumentacion.restricciones import (
 )
 from pred_engine.aumentacion.rutas import hash_sha256_archivo
 from pred_engine.aumentacion.worm import resolver_ruta_artefacto
+from pred_engine.comun.interrupcion import informar_interrupcion
 from pred_engine.comun.logger import get_logger
 
 _logger = get_logger(__name__)
@@ -568,6 +569,8 @@ def main(argv: list[str] | None = None) -> int:
             data_root=args.data_root,
             reutilizar=args.reutilizar,
         )
+    except KeyboardInterrupt:
+        return informar_interrupcion()
     except ERRORES_FASE0 as exc:
         _logger.error("Fase 0 fallida: %s", exc)
         print(f"error: {exc}", file=sys.stderr)

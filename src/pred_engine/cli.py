@@ -20,6 +20,7 @@ from pred_engine.aumentacion.fase0 import (
     configuracion_desde_argumentos,
     ejecutar_fase_0,
 )
+from pred_engine.comun.interrupcion import informar_interrupcion
 from pred_engine.comun.llm import (
     DEFAULT_MODELS,
     LlmProviderError,
@@ -38,7 +39,8 @@ from pred_engine.ingesta.categorizacion import (
     TopologyMathError,
     TopologyRoutingError,
 )
-from pred_engine.ingesta.lector import extract_csv
+from pred_engine.ingesta.data import default_data_root
+from pred_engine.ingesta.lector import comprobar_csv, extract_csv
 from pred_engine.ingesta.salida import OutputHandoffError
 from pred_engine.ingesta.sonda import SemanticAlignmentError, probe_headers
 from pred_engine.optimizacion.router import PREDICTOR_FAMILIES
@@ -141,7 +143,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Use 'pred-engine models --provider X' para ver la lista."
         ),
     )
-    probe.add_argument("--data-root", type=Path, default=Path("data"))
+    probe.add_argument("--data-root", type=Path, default=default_data_root())
     probe.add_argument("--timeout", type=float, default=30.0)
 
     ingest = sub.add_parser(
@@ -166,7 +168,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Use 'pred-engine models --provider X' para ver la lista."
         ),
     )
-    ingest.add_argument("--data-root", type=Path, default=Path("data"))
+    ingest.add_argument("--data-root", type=Path, default=default_data_root())
     ingest.add_argument("--timeout", type=float, default=30.0)
     ingest.add_argument(
         "--confirm-overwrite",
@@ -179,7 +181,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     classify = sub.add_parser(
         "classify",
-        help="Motor 1.3: ADI/CV2/sku_class sobre CSV canonico o Parquet 1.2 (sin LLM)",
+        help=(
+            "Motor 1.3: ADI/CV2/sku_class sobre CSV canonico o Parquet 1.4 "
+            "publicado por pred-engine (sin LLM)"
+        ),
     )
     classify.add_argument(
         "--csv", type=Path, default=None, help="CSV con cabeceras canonicas"
@@ -188,9 +193,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--parquet",
         type=Path,
         default=None,
-        help="Parquet de panel diario (salida 1.2)",
+        help="Parquet 1.4 publicado por pred-engine, con sus metadatos",
     )
-    classify.add_argument("--data-root", type=Path, default=Path("data"))
+    classify.add_argument("--data-root", type=Path, default=default_data_root())
     classify.add_argument(
         "--confirm-overwrite",
         action="store_true",
@@ -229,8 +234,9 @@ def build_parser() -> argparse.ArgumentParser:
             "Corre L1-L4 y publica M3 en la base unica de plataforma. Con "
             "--seed-csv primero genera el panel sintetico de la Fase 0 (opciones "
             "--m0-*) y lo usa como entrada de L1. Codigos: 0 = publicada, "
-            "8 = publicada con fallos aislados, 1 = error. La base de plataforma "
-            "debe existir; las migraciones M3 pendientes se aplican automaticamente."
+            "8 = publicada con fallos aislados, 1 = error, 130 = interrumpida con "
+            "Ctrl-C. La base de plataforma debe existir; las migraciones M3 "
+            "pendientes se aplican automaticamente."
         ),
     )
     source = run.add_mutually_exclusive_group(required=True)
@@ -239,9 +245,7 @@ def build_parser() -> argparse.ArgumentParser:
     source.add_argument(
         "--seed-csv", type=Path, help="Semilla de la Fase 0 (M0 -> M1 -> M2)"
     )
-    run.add_argument(
-        "--data-root", type=Path, default=Path(os.environ.get("PRED_DATA_ROOT", "data"))
-    )
+    run.add_argument("--data-root", type=Path, default=default_data_root())
     run.add_argument(
         "--db-path",
         type=Path,
@@ -265,7 +269,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=POLITICA_INICIAL.n_min_dm,
         help="Minimo de origenes comunes para HLN-DM",
     )
-    run.add_argument("--provider", default=None, help="Sonda semantica opcional")
+    run.add_argument(
+        "--provider",
+        default=None,
+        help="Sonda semantica opcional (no se usa con --parquet)",
+    )
     run.add_argument("--api-key", default=None)
     run.add_argument("--model", default=None)
     run.add_argument("--timeout", type=float, default=30.0)
@@ -359,9 +367,7 @@ def build_parser() -> argparse.ArgumentParser:
     declaracion.add_argument(
         "--datos-reales", dest="datos_sinteticos", action="store_const", const=False
     )
-    origen_cmd.add_argument(
-        "--data-root", type=Path, default=Path(os.environ.get("PRED_DATA_ROOT", "data"))
-    )
+    origen_cmd.add_argument("--data-root", type=Path, default=default_data_root())
     origen_cmd.add_argument(
         "--db-path",
         type=Path,
@@ -428,6 +434,8 @@ def _cmd_probe(args: argparse.Namespace) -> int:
     from pred_engine.ingesta.pipeline import deposit_raw_csv
 
     try:
+        # Antes de depositar: raw/ es de solo adicion y un CSV ilegible quedaria alli.
+        comprobar_csv(args.csv)
         crudo = deposit_raw_csv(args.csv, data_root=args.data_root)
         extraido = extract_csv(crudo, data_root=args.data_root)
         artefacto = probe_headers(extraido.frame, proveedor, timeout=args.timeout)
@@ -450,7 +458,7 @@ def _cmd_probe(args: argparse.Namespace) -> int:
         _logger.error("%s", exc)
         print(exc, file=sys.stderr)
         return 1
-    except (ValueError, FileNotFoundError) as exc:
+    except (ValueError, OSError) as exc:
         _logger.error("%s", exc)
         print(exc, file=sys.stderr)
         return 1
@@ -532,12 +540,7 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
         _logger.error("%s", exc)
         print(exc, file=sys.stderr)
         return 1
-    except (
-        UnknownProviderError,
-        UnknownModelError,
-        ValueError,
-        FileNotFoundError,
-    ) as exc:
+    except (ValueError, OSError) as exc:
         _logger.error("%s", exc)
         print(exc, file=sys.stderr)
         return 1
@@ -636,7 +639,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         _logger.error("%s", exc)
         print(exc, file=sys.stderr)
         return 6
-    except FileNotFoundError as exc:
+    except OSError as exc:
         _logger.error("%s", exc)
         print(exc, file=sys.stderr)
         return 1
@@ -887,7 +890,12 @@ def _cmd_run_con_base(
         }
         if type(args.workers) is not int or args.workers < 1:
             raise ValueError("workers must be a positive integer")
-        provider = _build_provider(args)[2] if args.provider is not None else None
+        # La entrada Parquet ya esta validada: la sonda semantica no interviene.
+        provider = (
+            _build_provider(args)[2]
+            if args.provider is not None and args.parquet is None
+            else None
+        )
         evaluacion = EvaluationSettings(
             min_train=args.min_train,
             horizon=args.horizon,
@@ -1041,6 +1049,13 @@ def _cmd_telemetry(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     configure_json_logger("pred_engine")
     args = build_parser().parse_args(argv)
+    try:
+        return _ejecutar_comando(args)
+    except KeyboardInterrupt:
+        return informar_interrupcion()
+
+
+def _ejecutar_comando(args: argparse.Namespace) -> int:
     if args.command == "models":
         try:
             return _cmd_models(args.provider)

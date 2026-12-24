@@ -148,14 +148,15 @@ def _validar_fila(
     lead_crudo: object,
     posicion: int,
 ) -> dict[str, object]:
-    if not isinstance(sku_crudo, str) and pd.isna(sku_crudo):
+    nulo = not isinstance(sku_crudo, str) and pd.isna(sku_crudo)
+    sku = "" if nulo else str(sku_crudo).strip()
+    if not sku:
         _fallar(
-            "sku_id vacio",
+            f"sku_id vacio en fila {posicion}",
             row_index=posicion,
             column="sku_id",
             raw_value=sku_crudo,
         )
-    sku = str(sku_crudo).strip()
     try:
         observacion = InventoryObservation(
             sku_id=sku,
@@ -166,8 +167,11 @@ def _validar_fila(
     except SchemaBarrierError:
         raise
     except ValidationError as exc:
+        # str(exc) ocupa varias lineas y termina en un enlace a errors.pydantic.dev.
+        primero = exc.errors()[0]
+        campo = ".".join(str(parte) for parte in primero["loc"])
         _fallar(
-            f"violacion Pydantic en fila {posicion}: {exc}",
+            f"violacion Pydantic en fila {posicion}: {campo}: {primero['msg']}",
             row_index=posicion,
         )
     return observacion.model_dump()

@@ -15,6 +15,7 @@ import pyarrow.lib
 from pred_engine.comun.exclusiones import SkuExclusion
 from pred_engine.comun.logger import get_logger
 from pred_engine.comun.metadatos_parquet import (
+    ERROR_PARQUET_ILEGIBLE,
     ParquetMetadata,
     empaquetar_metadatos_schema,
     leer_metadatos_parquet,
@@ -95,9 +96,7 @@ def read_classified_publication(path: str | Path) -> ClassifiedPublication:
     try:
         marco = pd.read_parquet(io.BytesIO(datos), engine="pyarrow")
     except (pyarrow.lib.ArrowInvalid, OSError) as exc:
-        raise OutputContractError(
-            "el archivo no es un Parquet legible; vuelva a importar desde el CSV"
-        ) from exc
+        raise OutputContractError(ERROR_PARQUET_ILEGIBLE) from exc
     validate_output_contract(marco)
     metadata = leer_metadatos_parquet(datos)
     _logger.info(

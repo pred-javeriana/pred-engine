@@ -131,11 +131,12 @@ def test_la_primera_comprobacion_fallida_de_la_fila_decide_el_error() -> None:
     assert (captured.value.row_index, captured.value.column) == (1, "timestamp")
 
 
-def test_sku_en_blanco_es_violacion_pydantic() -> None:
-    with pytest.raises(SchemaBarrierError, match="violacion Pydantic en fila 1"):
+def test_sku_en_blanco_se_rechaza_como_vacio() -> None:
+    with pytest.raises(SchemaBarrierError, match="sku_id vacio en fila 1") as captured:
         validate_aligned_frame(
             _marco([("105", "2024-10-01", "1", "3"), ("\t ", "2024-10-02", "1", "3")])
         )
+    assert (captured.value.row_index, captured.value.column) == (1, "sku_id")
 
 
 def test_lead_time_no_entero_y_demanda_no_finita() -> None:

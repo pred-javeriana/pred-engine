@@ -25,8 +25,10 @@ from pred_engine.ingesta.data import (
     ensure_data_layout,
 )
 from pred_engine.ingesta.lector import (
+    ArchivoNoUtf8Error,
     ExtractionArtifact,
     extract_csv,
+    leer_csv_como_texto,
 )
 from pred_engine.ingesta.salida import (
     evaluar_precondiciones_y_exclusiones,
@@ -149,17 +151,9 @@ def run_semantic_pipeline(
 def _leer_csv_canonico(ruta: Path) -> pd.DataFrame:
     """Lee el CSV como texto y rechaza lo que no es UTF-8, CSV o canonico."""
     try:
-        marco = pd.read_csv(
-            ruta,
-            dtype=str,
-            parse_dates=False,
-            keep_default_na=False,
-            encoding="utf-8",
-        )
-    except UnicodeDecodeError as exc:
-        raise SchemaBarrierError(
-            "el archivo no esta codificado en UTF-8; guardelo como CSV UTF-8"
-        ) from exc
+        marco = leer_csv_como_texto(ruta)
+    except ArchivoNoUtf8Error as exc:
+        raise SchemaBarrierError(str(exc)) from exc
     except pd.errors.ParserError as exc:
         raise SchemaBarrierError(
             f"el archivo no se puede leer como CSV: {exc}"

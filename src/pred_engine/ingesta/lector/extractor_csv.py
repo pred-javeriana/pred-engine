@@ -30,9 +30,40 @@ class RutaFueraDeRawError(ValueError):
     """El archivo a extraer no esta bajo la carpeta de datos crudos."""
 
 
-def _assert_csv_bajo_raw(origen: Path, raw_root: Path) -> None:
+class ArchivoNoUtf8Error(ValueError):
+    """El CSV no esta codificado en UTF-8."""
+
+
+def leer_csv_como_texto(origen: str | Path) -> pd.DataFrame:
+    """Lee un CSV UTF-8 sin inferencia de fechas ni coercion numerica."""
+    try:
+        return pd.read_csv(
+            origen,
+            dtype=str,
+            parse_dates=False,
+            keep_default_na=False,
+            encoding="utf-8",
+        )
+    except UnicodeDecodeError as exc:
+        raise ArchivoNoUtf8Error(
+            "el archivo no esta codificado en UTF-8; guardelo como CSV UTF-8"
+        ) from exc
+
+
+def _assert_extension_csv(origen: Path) -> None:
     if origen.suffix.lower() != ".csv":
         raise ArchivoNoCsvError("La extraccion pasiva solo admite archivos .csv")
+
+
+def comprobar_csv(source: str | Path) -> None:
+    """Falla como fallaria ``extract_csv`` por el contenido, sin escribir nada."""
+    origen = Path(source).expanduser()
+    _assert_extension_csv(origen)
+    leer_csv_como_texto(origen)
+
+
+def _assert_csv_bajo_raw(origen: Path, raw_root: Path) -> None:
+    _assert_extension_csv(origen)
     try:
         origen.expanduser().resolve().relative_to(raw_root.resolve())
     except ValueError as exc:
@@ -54,14 +85,7 @@ def extract_csv(
         _assert_csv_bajo_raw(origen, layout.raw)
         with raw_read_only_guard(layout.raw):
             sha = hash_sha256_archivo(origen)
-            # dtype=str evita inferencia de fechas y coercion numerica.
-            marco = pd.read_csv(
-                origen,
-                dtype=str,
-                parse_dates=False,
-                keep_default_na=False,
-                encoding="utf-8",
-            )
+            marco = leer_csv_como_texto(origen)
         n_filas = int(len(marco))
         log_ingestion_event(
             logger,
@@ -75,6 +99,10 @@ def extract_csv(
             row_count=n_filas,
             source_path=origen.resolve(),
         )
+    except (ValueError, OSError) as exc:
+        # Entrada o archivo rechazado: basta la causa, sin traza.
+        logger.error("Fallo en la extraccion CSV pasiva: %s: %s", origen, exc)
+        raise
     except Exception:
         logger.exception("Fallo en la extraccion CSV pasiva: %s", origen)
         raise

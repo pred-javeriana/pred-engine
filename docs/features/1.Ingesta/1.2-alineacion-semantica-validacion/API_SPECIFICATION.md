@@ -135,13 +135,16 @@ pred-engine probe \
   --provider gemini|openai|anthropic \
   [--api-key KEY] \
   [--model NAME] \
-  [--data-root data] \
+  [--data-root DIR] \
   [--timeout 30]
 ```
 
 - Imprime JSON de diagnostico en stdout si `accepted` o `rejected`.
 - Exit code `0` cuando la sonda completo (aunque el CSV sea rechazado).
-- Exit code `1` para errores de clave, red o LLM; `4` timeout.
+- Exit code `1` para errores de clave, red, LLM, archivo o raiz de datos; `4`
+  timeout; `7` si `raw/` ya tiene otro contenido con ese nombre.
+- Un CSV que no es UTF-8 o no se puede leer se rechaza antes de depositarlo en
+  `raw/`.
 
 ### `pred-engine ingest`
 
@@ -151,7 +154,7 @@ pred-engine ingest \
   --provider gemini|openai|anthropic \
   [--api-key KEY] \
   [--model NAME] \
-  [--data-root data] \
+  [--data-root DIR] \
   [--timeout 30]
 ```
 
@@ -159,5 +162,8 @@ pred-engine ingest \
 - Sin `--model`, se usa `DEFAULT_MODELS[provider]`.
 - Clave: `--api-key` o `PRED_LLM_API_KEY` / `GEMINI_API_KEY` / `OPENAI_API_KEY` /
   `ANTHROPIC_API_KEY` (segun proveedor).
+
+Sin `--data-root`, todos los comandos usan `PRED_DATA_ROOT` o, si no esta
+definida, `data`. Ctrl-C termina cualquier comando con `130`.
 
 Exit codes: `0` ok, `2` sonda rechazada (JSON en stderr), `3` esquema, `4` timeout LLM, `1` resto.

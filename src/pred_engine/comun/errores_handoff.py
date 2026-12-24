@@ -8,4 +8,4 @@ class OutputHandoffError(ValueError):
 
 
 class MissingCutoffMetadataError(OutputHandoffError):
-    """El Parquet no contiene los metadatos requeridos de corte y exclusiones."""
+    """El Parquet no trae metadatos validos de corte y exclusiones."""

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Final
 
 import pandas as pd
+import pyarrow.lib
 import pyarrow.parquet as pq
 
 from pred_engine.comun.errores_handoff import MissingCutoffMetadataError
@@ -25,6 +26,9 @@ METADATA_KEY: Final = b"pred_engine"
 ERROR_MENSAJE_REIMPORTAR: Final = (
     "el archivo Parquet no contiene los metadatos requeridos de pred_engine; "
     "vuelva a importar desde el CSV (re-import from the CSV)"
+)
+ERROR_PARQUET_ILEGIBLE: Final = (
+    "el archivo no es un Parquet legible; vuelva a importar desde el CSV"
 )
 
 
@@ -128,7 +132,11 @@ def deserializar_metadatos(datos_bytes: bytes) -> ParquetMetadata:
             ),
         )
     except Exception as exc:
-        raise MissingCutoffMetadataError(ERROR_MENSAJE_REIMPORTAR) from exc
+        causa = f"falta el campo {exc}" if isinstance(exc, KeyError) else str(exc)
+        raise MissingCutoffMetadataError(
+            "los metadatos de pred_engine del archivo Parquet no son validos: "
+            f"{causa}; vuelva a importar desde el CSV (re-import from the CSV)"
+        ) from exc
 
 
 def empaquetar_metadatos_schema(
@@ -152,7 +160,9 @@ def leer_metadatos_parquet(
 ) -> ParquetMetadata:
     """Lee y valida los metadatos de pred_engine en un archivo Parquet.
 
-    Si no estan presentes o son invalidos, lanza MissingCutoffMetadataError.
+    Si no estan presentes o son invalidos, lanza MissingCutoffMetadataError con la
+    causa. Un fallo del sistema al abrir el archivo (permisos, ruta ausente) se
+    propaga como ``OSError``.
     """
     try:
         if isinstance(source, bytes):
@@ -164,12 +174,11 @@ def leer_metadatos_parquet(
             if not path.is_file():
                 raise FileNotFoundError(path)
             pf = pq.ParquetFile(path)
-    except MissingCutoffMetadataError:
-        raise
-    except Exception as exc:
-        if isinstance(exc, FileNotFoundError):
+    except (pyarrow.lib.ArrowException, OSError) as exc:
+        # pyarrow tambien usa OSError, sin errno, para un contenido danado.
+        if isinstance(exc, FileNotFoundError) or getattr(exc, "errno", None):
             raise
-        raise MissingCutoffMetadataError(ERROR_MENSAJE_REIMPORTAR) from exc
+        raise MissingCutoffMetadataError(ERROR_PARQUET_ILEGIBLE) from exc
 
     meta = pf.schema_arrow.metadata or {}
     raw = meta.get(METADATA_KEY) or meta.get(METADATA_KEY.decode("utf-8"))

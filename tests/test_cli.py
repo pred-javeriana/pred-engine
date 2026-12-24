@@ -460,8 +460,7 @@ def test_cli_run_reanudacion_tras_interrupcion_conserva_identidad(
         raise KeyboardInterrupt("interrupcion simulada en primera ejecucion")
 
     monkeypatch.setattr(cli, "_run_pipeline", interrumpir)
-    with pytest.raises(KeyboardInterrupt):
-        cli.main(args)
+    assert cli.main(args) == 130
 
     run_dir = raiz / "runs" / run_id
     identidad_path = run_dir / "identidad.json"
