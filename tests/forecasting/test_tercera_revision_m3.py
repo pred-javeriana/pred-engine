@@ -106,7 +106,7 @@ def test_valor_no_finito_reservado_omite_contexto_sin_contar_fallos(tmp_path):
 
 
 def test_reintento_publicado_sin_checkpoint_de_ajuste_conserva_ejecucion(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, capsys
 ):
     root, db = tmp_path / "data", crear_base_plataforma(tmp_path / "central.db")
     # Una serie determinista deja la raiz MA estacional de SARIMA en el borde y
@@ -136,8 +136,12 @@ def test_reintento_publicado_sin_checkpoint_de_ajuste_conserva_ejecucion(
         return original(task)
 
     monkeypatch.setattr(modulo_pipeline, "_fit_unit", ajuste_transitorio)
-    # El fallo aislado de M2 se informa; la evidencia y la ejecucion publicadas no.
-    assert ejecutar(source, root, db, "classical", "ml") == 8
+    capsys.readouterr()
+    # El fallo aislado de M2 se informa en el resumen, pero no cambia la evidencia,
+    # la ejecucion publicada ni la salida que las describe.
+    assert ejecutar(source, root, db, "classical", "ml") == 0
+    resumen = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert [f["family"] for f in resumen["failures"]] == ["ml"]
     assert called == ["ml"]
     with sqlite3.connect(db) as conn:
         assert {t: conn.execute(f"SELECT * FROM {t}").fetchall() for t in tablas} == (

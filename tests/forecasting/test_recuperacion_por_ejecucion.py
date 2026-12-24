@@ -76,7 +76,9 @@ def test_cli_sin_manifiesto_ni_checkpoints_no_duplica_publicacion(
     previous = sys.gettrace()
     try:
         sys.settrace(fallo_final)
-        assert ejecutar(source, root, db, "ml", "dl") == 8
+        # La salida es la de la ejecucion durable: ya publicada, no cambia por el
+        # fallo del reintento; interrumpida, termina con ese fallo.
+        assert ejecutar(source, root, db, "ml", "dl") == (8 if interrumpida else 0)
     finally:
         sys.settrace(previous)
     assert failed == ["dl"]
