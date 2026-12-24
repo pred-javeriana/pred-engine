@@ -34,8 +34,7 @@ def test_cli_sin_manifiesto_ni_checkpoints_no_duplica_publicacion(
     try:
         if interrumpida:
             sys.settrace(caer_tras_unidad)
-            with pytest.raises(KeyboardInterrupt, match="confirmar una unidad"):
-                ejecutar(source, root, db, "ml", "dl")
+            assert ejecutar(source, root, db, "ml", "dl") == 130
         else:
             assert ejecutar(source, root, db, "ml", "dl") == 0
     finally:
@@ -215,8 +214,7 @@ def test_fallo_original_resuelto_en_el_reintento_completa_la_receta(
         with monkeypatch.context() as patch:
             patch.setattr(pipeline_module, "_fit_unit", fallo_dl)
             sys.settrace(caer_tras_unidad)
-            with pytest.raises(KeyboardInterrupt, match="confirmar una unidad"):
-                ejecutar(source, root, db, "ml", "dl")
+            assert ejecutar(source, root, db, "ml", "dl") == 130
     finally:
         sys.settrace(previous)
     manifest = root / "runs/corrida/candidatos.json"
