@@ -35,7 +35,9 @@ Chain" (semilla 0.1 del hub). Otras entradas posibles:
    `data/raw/panel_sintetico_fase0.csv` (WORM, 0444) con su bitácora en
    `data/logs/`. Repetir el comando reutiliza el artefacto si la configuración
    no cambió; con otra configuración falla por WORM y hay que usar otro
-   `--m0-nombre` u otro `--data-root`.
+   `--m0-nombre` u otro `--data-root`. Si el proceso cayó después de depositar el
+   panel y antes de su bitácora, repetir el comando regenera el panel y adopta el
+   depositado solo si los bytes son iguales.
 2. **M1 (L1).** Valida el contrato, calcula el corte t* una sola vez desde
    el calendario completo (los últimos `ceil(0.2 × días)` días quedan reservados
    para M3, ADR-019), excluye con causa ("lanzado despues del corte") los productos
@@ -172,6 +174,7 @@ unidades.
   que L2 conserva las unidades aunque todas fallen y M3 decide si puede continuar.
   En biblioteca sin validador nativo, si L2 no entrega candidatos, falla antes de
   entregar el artefacto: `unidades.jsonl` queda vacío y no hay `summary.failures`.
+  `summary.exclusions` conserva todos los SKU que L2 excluyó, también los de L1.
   El mensaje de etapa conserva como máximo las cinco primeras causas. Los
   ensayos completos siguen en `hpo/`; `seleccion.jsonl` requiere que termine L2.
 - Un fallo en el ajuste final o su predicción conserva la clase de excepción y
@@ -188,9 +191,12 @@ unidades.
   original. Los motivos originales quedan en `hpo/<estudio>/backend.jsonl`.
 - Una evaluación M3 PUBLICADA es inmutable. Repetir el mismo comando después
   de reparar una falla reutiliza esa publicación con sus FALLO_TECNICO y los
-  fallos L2 durables de los SKU que juzgó (`m3.n_fallos`) y sale con código 8 aunque ningún ajuste
-  falle ahora. Para obtener resultados
+  fallos L2 durables de los SKU que juzgó (`m3.n_fallos`). El código de salida es el del estado
+  durable de la ejecución, no el del reintento: 8 si la publicación tuvo fallos, aunque ningún
+  ajuste falle ahora, y 0 si fue limpia, aunque un ajuste falle ahora. Para obtener resultados
   nuevos, use un `--run-id` nuevo.
+- Si faltan archivos exportados en `m3/`, repetir el comando repone solo esos archivos desde
+  SQLite.
 - Si cambia el código, cambia el `run_id`. La reanudación exige entrada,
   configuración y código compatibles. `--run-id` permite nombrar una corrida,
   no eludir esa comprobación.
@@ -200,8 +206,8 @@ unidades.
 | Código | Significado |
 | --- | --- |
 | 0 | L1-L4 completas y evaluación M3 PUBLICADA. |
-| 8 | Publicación completa con al menos un fallo técnico aislado: una unidad fallida de L1-L3 en `summary.failures` (aunque su SKU haya salido al cerrar L2), un fallo técnico contado en `m3.n_fallos` (L2 de la procedencia durable de un SKU que M3 juzga, 3.2 o ventanas de M3) o un veredicto FALLO_TECNICO, también el conservado en una publicación reutilizada. |
-| 1 | Error de entrada, base, identidad, Chronos-2 que no carga o etapa sin resultados. |
+| 8 | Publicación completa con al menos un fallo técnico aislado: una unidad fallida de L1-L3 en `summary.failures` (aunque su SKU haya salido al cerrar L2), un fallo técnico contado en `m3.n_fallos` (L2 de la procedencia durable de un SKU que M3 juzga, 3.2 o ventanas de M3) o un veredicto FALLO_TECNICO, también el conservado en una publicación reutilizada. En una publicación reutilizada decide `ejecuciones.estado` (`completada_con_fallos`), no los fallos del reintento. |
+| 1 | Error de entrada, base, identidad, Chronos-2 que no carga o etapa sin resultados. También cuando el operador detuvo la ejecución durante L4: M3 puede quedar PUBLICADA, pero la ejecución sigue `detenida`. |
 | 7 | Solo para un pipeline de biblioteca sin validador configurado; el CLI requiere base central. |
 
 ## Corrida de referencia

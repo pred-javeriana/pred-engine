@@ -28,10 +28,10 @@ _LONGITUD_SUFIJO = 8
 
 
 class RawConflictError(FileExistsError):
-    """Ya existe en raw/ un archivo con ese nombre y contenido distinto.
+    """Ya existe en raw/ o processed/ un archivo con ese nombre y otro contenido.
 
-    No se escribio nada. Con ``on_conflict="keep_both"`` el archivo nuevo se
-    deposita con un nombre versionado y el original queda intacto.
+    No se reemplazo nada. Con ``on_conflict="keep_both"`` el archivo nuevo se
+    guarda con un nombre versionado y el original queda intacto.
     """
 
     def __init__(
@@ -41,7 +41,7 @@ class RawConflictError(FileExistsError):
         self.existing_sha256 = existing_sha256
         self.incoming_sha256 = incoming_sha256
         super().__init__(
-            f"raw/{existing.name} ya existe con otro contenido "
+            f"{existing.parent.name}/{existing.name} ya existe con otro contenido "
             f"(existente {existing_sha256[:12]}..., nuevo {incoming_sha256[:12]}...); "
             "confirme para conservar ambos"
         )

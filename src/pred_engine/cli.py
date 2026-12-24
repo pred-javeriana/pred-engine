@@ -195,7 +195,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--confirm-overwrite",
         action="store_true",
         help=(
-            "Si raw/ ya tiene un archivo con ese nombre y contenido distinto, "
+            "Si raw/ o processed/ ya tiene ese nombre con contenido distinto, "
             "conservar ambos (el nuevo con el hash en el nombre) en vez de fallar"
         ),
     )
@@ -591,12 +591,15 @@ def _cmd_classify(args: argparse.Namespace) -> int:
         else:
             assert args.parquet is not None
             topologia, destino = run_classify_parquet(
-                args.parquet, data_root=args.data_root
+                args.parquet,
+                data_root=args.data_root,
+                on_conflict="keep_both" if args.confirm_overwrite else "reject",
             )
     except RawConflictError as exc:
         _logger.error("%s", exc)
         print(exc, file=sys.stderr)
-        print("informe:", informe, file=sys.stderr)
+        if informe is not None:
+            print("informe:", informe, file=sys.stderr)
         return 7
     except SemanticAlignmentError as exc:
         _logger.error("%s", exc)
@@ -645,7 +648,22 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     return 0
 
 
+# Salida de ``run`` segun el estado durable de la ejecucion al cerrar L4.
+_SALIDA_POR_ESTADO = {"completada": 0, "completada_con_fallos": 8, "detenida": 1}
+
+
+def _estado_ejecucion(result: PipelineResult) -> str | None:
+    """Estado de ``ejecuciones`` que dejo M3; ``None`` sin el validador nativo."""
+    validacion = result.validation
+    return (
+        None if validacion is None else validacion.audit_bundle.get("estado_ejecucion")
+    )
+
+
 def _exit_code(result: PipelineResult) -> int:
+    estado = _estado_ejecucion(result)
+    if result.complete and estado is not None:
+        return _SALIDA_POR_ESTADO[estado]
     if result.complete:
         validacion = result.validation
         # Una publicacion congelada conserva sus FALLO_TECNICO aunque el reintento
@@ -1023,6 +1041,12 @@ def _cmd_run_con_base(
         for stage in ("L2", "L3")
     }
     print(json.dumps(summary, ensure_ascii=False))
+    if result.complete and _estado_ejecucion(result) == "detenida":
+        print(
+            f"error: el operador detuvo el análisis de pronóstico {run_id}; su "
+            "ejecución sigue detenida aunque M3 terminó de publicar",
+            file=sys.stderr,
+        )
     return code
 
 

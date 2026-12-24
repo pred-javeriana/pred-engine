@@ -12,6 +12,7 @@ import pyarrow.parquet as pq
 import pytest
 
 from pred_engine import cli
+from pred_engine.aumentacion import fase0
 from pred_engine.comun.llm import LlmProviderError
 from pred_engine.pipeline import Pipeline
 from tests._plataforma import crear_base_plataforma
@@ -477,6 +478,69 @@ def test_cli_run_reanudacion_tras_interrupcion_conserva_identidad(
     assert identidad_reanudada == identidad_previa
     corrida = json.loads((run_dir / "corrida.json").read_text(encoding="utf-8"))
     assert corrida["evaluation"] == {"aggregation": "media_recortada", "trim": 0.1}
+
+
+@pytest.mark.parametrize("momento", ["escribiendo_panel", "antes_de_bitacora"])
+def test_cli_run_se_recupera_de_una_caida_en_la_fase_0(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, momento: str
+) -> None:
+    raiz = tmp_path / "data"
+    args = _args_run_base(raiz, crear_base_plataforma(tmp_path / "pred.db"), "caida")
+    panel = raiz / "raw" / "panel_sintetico_fase0.csv"
+
+    def caer(*_a: object, **_kw: object) -> None:
+        raise SystemExit(86)
+
+    if momento == "antes_de_bitacora":
+        monkeypatch.setattr(fase0, "persistir_bitacora", caer)
+    else:
+
+        def escribir_a_medias(_marco: object, destino: Path, **_kw: object) -> None:
+            Path(destino).write_text("sku_id,timest")
+            raise SystemExit(86)
+
+        monkeypatch.setattr(pd.DataFrame, "to_csv", escribir_a_medias)
+    with pytest.raises(SystemExit):
+        cli.main(args)
+    monkeypatch.undo()
+    assert panel.exists() is (momento == "antes_de_bitacora")
+    depositado = panel.read_bytes() if panel.exists() else None
+
+    codigo = cli.main(args)
+
+    assert codigo in (0, 8)
+    corrida = json.loads((raiz / "runs/caida/corrida.json").read_text())
+    assert corrida["summary"]["m3"]["estado"] == "PUBLICADA"
+    m0 = corrida["inputs"]["m0"]
+    assert m0["reused"] is (depositado is not None)
+    assert Path(m0["run_log"]).is_file()
+    assert depositado in (None, panel.read_bytes())
+    assert panel.stat().st_mode & 0o222 == 0
+
+
+def test_cli_run_no_adopta_un_panel_de_otra_configuracion(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    raiz = tmp_path / "data"
+    args = _args_run_base(raiz, crear_base_plataforma(tmp_path / "pred.db"), "otra")
+
+    def caer(*_a: object, **_kw: object) -> None:
+        raise SystemExit(86)
+
+    monkeypatch.setattr(fase0, "persistir_bitacora", caer)
+    with pytest.raises(SystemExit):
+        cli.main(args)
+    monkeypatch.undo()
+    panel = raiz / "raw" / "panel_sintetico_fase0.csv"
+    antes = panel.read_bytes()
+
+    assert cli.main([*args, "--m0-seed", "43"]) == 1
+
+    assert "Politica WORM" in capsys.readouterr().err
+    assert panel.read_bytes() == antes
+    assert [p.name for p in panel.parent.iterdir()] == [panel.name]
 
 
 def test_la_huella_del_codigo_no_depende_de_los_finales_de_linea(

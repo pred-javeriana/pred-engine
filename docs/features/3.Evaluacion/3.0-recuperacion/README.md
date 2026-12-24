@@ -17,7 +17,8 @@ marcadores durables.
 - EN_CURSO ejecuta unidades pendientes y confirma también las fallidas.
 - EVALUADA calcula métricas desde las unidades durables y emite la selección.
 - SELECCIONADA publica las exportaciones derivadas.
-- PUBLICADA devuelve los veredictos existentes sin ejecutar modelos.
+- PUBLICADA devuelve los veredictos existentes sin ejecutar modelos y repone
+  los archivos exportados que falten.
 - RECHAZADA conserva el rechazo de frontera sin abrir ventanas.
 
 El controlador no reemplaza la recuperación HPO de M2. Los estudios existentes

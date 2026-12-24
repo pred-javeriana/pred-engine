@@ -50,8 +50,12 @@ def exportar_artefacto_csv(
     *,
     data_root: str | Path | None = None,
     minimo_filas: int = MINIMO_FILAS_POR_DEFECTO,
+    adoptar_identico: bool = False,
 ) -> ArtefactoExportado:
-    """Valida, serializa y deposita el artefacto CSV bajo politica WORM."""
+    """Valida, serializa y deposita el artefacto CSV bajo politica WORM.
+
+    ``adoptar_identico`` acepta un artefacto ya depositado con los mismos bytes.
+    """
     reporte = validar_conformidad_o_fallar(frame)
 
     if minimo_filas and reporte.row_count < minimo_filas:
@@ -65,7 +69,9 @@ def exportar_artefacto_csv(
     def _escribir(destino: Path) -> None:
         preparado.to_csv(destino, index=False, encoding="utf-8")
 
-    destino = escribir_una_sola_vez(nombre, _escribir, data_root=data_root)
+    destino = escribir_una_sola_vez(
+        nombre, _escribir, data_root=data_root, adoptar_identico=adoptar_identico
+    )
     digest = hash_sha256_archivo(destino)
 
     log_ingestion_event(

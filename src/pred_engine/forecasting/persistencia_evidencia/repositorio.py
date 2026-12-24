@@ -588,14 +588,27 @@ def publicar(
     pueden existir: cada pronostico referencia la suya. El estado cambia antes
     de exportar, dentro de la transaccion, para que el Parquet de m3_corridas
     diga PUBLICADA; si la exportacion falla, se revierte. Repetir reexporta en
-    un directorio temporal, lo renombra con `os.replace` y publica; una corrida
-    PUBLICADA no se reescribe.
+    un directorio temporal, lo renombra con `os.replace` y publica. Una corrida
+    PUBLICADA no se reescribe: solo se reponen desde SQLite los archivos que ya
+    no estan, sin tocar los demas.
     """
     destino = Path(directorio) / run_id
     rutas = {tabla: destino / f"{tabla}.parquet" for tabla in TABLAS}
+    archivos = [p for r in rutas.values() for p in (r, r.with_suffix(".csv"))]
     with _transaccion(conn):
         estado = _exigir_estado(conn, run_id, ("SELECCIONADA", "PUBLICADA"), "publicar")
         if estado == "PUBLICADA":
+            faltantes = [p for p in archivos if not p.is_file()]
+            if faltantes:
+                _logger.warning(
+                    "Exportacion incompleta run_id=%s: se reponen %d archivos",
+                    run_id,
+                    len(faltantes),
+                )
+                with _exportacion_preparada(conn, run_id, destino) as preparado:
+                    destino.mkdir(exist_ok=True)
+                    for archivo in faltantes:
+                        os.replace(preparado / archivo.name, archivo)
             return rutas
         sin_veredicto = [
             sku
@@ -613,26 +626,12 @@ def publicar(
                 f"por ejemplo {sin_veredicto[0]}"
             )
         _cambiar_estado(conn, run_id, "PUBLICADA")
-        destino.parent.mkdir(parents=True, exist_ok=True)
-        # Una caida abrupta deja el temporal de un intento anterior; con el
-        # bloqueo de escritura tomado ningun otro intento de esta corrida corre.
-        for abandonado in destino.parent.glob(f".{run_id}-*"):
-            shutil.rmtree(abandonado)
         # Ningun archivo final aparece hasta que termina la exportacion completa.
-        with tempfile.TemporaryDirectory(
-            prefix=f".{run_id}-", dir=destino.parent
-        ) as temporal:
-            preparado = Path(temporal)
-            for tabla, ruta in rutas.items():
-                _exportar_tabla(conn, run_id, tabla, preparado / ruta.name)
+        with _exportacion_preparada(conn, run_id, destino) as preparado:
             if destino.exists():
                 # Puede quedar una exportacion completa de una caida anterior al
                 # commit. Solo se reemplaza el directorio propio de esta corrida.
-                esperados = {
-                    p.name
-                    for ruta in rutas.values()
-                    for p in (ruta, ruta.with_suffix(".csv"))
-                }
+                esperados = {p.name for p in archivos}
                 if any(p.name not in esperados for p in destino.iterdir()):
                     raise _inconsistente(
                         "el destino de publicacion contiene archivos ajenos"
@@ -640,6 +639,27 @@ def publicar(
                 shutil.rmtree(destino)
             os.replace(preparado, destino)
     return rutas
+
+
+@contextmanager
+def _exportacion_preparada(
+    conn: sqlite3.Connection, run_id: str, destino: Path
+) -> Iterator[Path]:
+    """Exporta todas las tablas a un temporal hermano de ``destino``.
+
+    Exige el bloqueo de escritura: con el tomado, ningun otro intento de esta
+    corrida exporta y los temporales que dejo una caida se pueden borrar.
+    """
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    for abandonado in destino.parent.glob(f".{run_id}-*"):
+        shutil.rmtree(abandonado)
+    with tempfile.TemporaryDirectory(
+        prefix=f".{run_id}-", dir=destino.parent
+    ) as temporal:
+        preparado = Path(temporal)
+        for tabla in TABLAS:
+            _exportar_tabla(conn, run_id, tabla, preparado / f"{tabla}.parquet")
+        yield preparado
 
 
 def veredictos_publicados(

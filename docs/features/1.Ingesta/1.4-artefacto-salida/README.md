@@ -10,7 +10,9 @@
    Altas, bajas, reorden o mutacion transaccional detienen la persistencia.
    La preservacion se comprueba sobre las filas de los SKU admitidos: los
    productos tardios ya se excluyeron (punto 5) y no se publican.
-4. **Publicador Parquet** hacia `{PRED_DATA_ROOT}/processed/`. Sin CSV.
+4. **Publicador Parquet** hacia `{PRED_DATA_ROOT}/processed/`. Sin CSV. No
+   reemplaza el panel de otra entrada con el mismo nombre: `classify` sale con 7,
+   o con `--confirm-overwrite` conserva ambos (el nuevo con el hash en el nombre).
    Empaqueta t* y la lista de exclusiones en los metadatos de esquema
    `pred_engine` de PyArrow, manteniendo intacto el contrato de cinco columnas.
    Reutiliza `export_parquet` (1.1) para la guarda de `raw/`.

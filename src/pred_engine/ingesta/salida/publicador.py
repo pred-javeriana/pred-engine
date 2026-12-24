@@ -20,6 +20,7 @@ from pred_engine.comun.metadatos_parquet import (
     leer_metadatos_parquet,
 )
 from pred_engine.comun.reserva import ReserveCut
+from pred_engine.ingesta.data import OnConflict
 from pred_engine.ingesta.lector import export_parquet
 from pred_engine.ingesta.salida.errores import OutputContractError
 from pred_engine.ingesta.salida.preservacion import require_panel_preserved
@@ -40,8 +41,12 @@ def publish_classified_panel(
     daily_panel: pd.DataFrame,
     reserve: ReserveCut,
     exclusions: Sequence[SkuExclusion] = (),
+    on_conflict: OnConflict | None = None,
 ) -> Path:
     """Valida preservacion + contrato y escribe Parquet en processed/.
+
+    ``on_conflict`` decide que pasa si el destino ya tiene otro contenido (ver
+    ``export_parquet``). Devuelve la ruta que quedo publicada.
 
     No importa ADI/CV² ni el enrutador SBC. No escribe CSV ni toca raw/.
     """
@@ -56,7 +61,11 @@ def publish_classified_panel(
     normalizado = normalize_output_frame(classified)
     metadata = empaquetar_metadatos_schema(reserve, exclusions)
     escrito = export_parquet(
-        normalizado, destino, data_root=data_root, metadata=metadata
+        normalizado,
+        destino,
+        data_root=data_root,
+        metadata=metadata,
+        on_conflict=on_conflict,
     )
     _logger.info(
         "Artefacto 1.4 publicado ruta=%s filas=%s skus=%s",

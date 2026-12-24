@@ -9,7 +9,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from pred_engine.comun.procedencia import origen_ingesta, resolver_origen
+from pred_engine.comun.procedencia import (
+    avisar_informes_danados,
+    informes_m1,
+    origen_ingesta,
+    resolver_origen,
+)
 from pred_engine.forecasting.persistencia_evidencia.repositorio import _transaccion
 
 if TYPE_CHECKING:
@@ -66,27 +71,25 @@ def buscar_ingesta(
         conn, sha, data_root, ingesta_ref_m1, destino
     ):
         return sha
-    from pred_engine.ingesta.informe import IngestReportFile
-
-    # Un archivo ajeno no es un informe M1 y cada informe se valida estrictamente.
-    patron = "[0-9a-f]" * 64 + ".json"
+    informes, danados = informes_m1(data_root)
     publicadas: dict[str, bool | None] = {}
     por_ruta = set()
-    for path in (data_root / "ingestas").glob(patron):
-        report = IngestReportFile.model_validate_json(path.read_text())
+    for report in informes.values():
         if (
             report.status == "accepted"
             and report.published is not None
             and report.published.sha256 == ingesta_ref_m1
         ):
-            if report.ingest_id != report.source_file.sha256:
-                raise ValueError("la procedencia M1 tiene identidades incompatibles")
             publicadas[report.ingest_id] = report.source_file.datos_sinteticos
             publicado = Path(report.published.parquet_path).expanduser()
             if not publicado.is_absolute():
                 publicado = data_root / publicado
             if publicado.resolve() == destino:
                 por_ruta.add(report.ingest_id)
+    if danados and not publicadas:
+        # Ningun informe legible reconoce estos bytes: un danado puede ser el suyo.
+        raise next(iter(danados.values()))
+    avisar_informes_danados(danados)
     # Varias ingestas pueden publicar los mismos bytes; aqui solo se elige la
     # identidad y ``origen_ingesta`` une sus declaraciones. Se prefiere la unica
     # cuya ruta publicada es la entrada y luego la unica que declaro su origen.
@@ -266,8 +269,10 @@ def finalizar_referencia(
     hay_fallos: bool = False,
     error: Exception | None = None,
     conservar_completada: bool = False,
-) -> None:
+) -> str:
     """Registra el resultado L4 sin borrar su error ni confundir M2 con la corrida.
+
+    Devuelve el estado durable que quedo, que puede no ser el de este intento.
 
     ``conservar_completada`` deja intacta una ejecucion ya completada: reutilizar
     una publicacion congelada no reescribe el estado que describe esa corrida.
@@ -309,3 +314,6 @@ def finalizar_referencia(
                 conservar_completada,
             ),
         )
+        return conn.execute(
+            "SELECT estado FROM ejecuciones WHERE id = ?", (ejecucion_id,)
+        ).fetchone()[0]

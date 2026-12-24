@@ -206,14 +206,32 @@ class ControladorEvaluacion:
                 self.conn, ejecucion_id, error=error, conservar_completada=True
             )
             raise
-        finalizar_referencia(
+        reutilizada = resultado.audit_bundle["publicada_previamente"]
+        estado = finalizar_referencia(
             self.conn,
             ejecucion_id,
             hay_fallos=bool(resultado.audit_bundle["n_fallos"])
-            or any(u.failed for u in (*evaluation.fitting.units, *evaluation.units)),
-            conservar_completada=resultado.audit_bundle["publicada_previamente"],
+            or any(v.verdict == "FALLO_TECNICO" for v in resultado.verdicts)
+            # Una publicacion congelada describe al intento que la produjo: los
+            # fallos del reintento no la cambian y los suyos siguen contando.
+            or (
+                self._publicada_con_fallos_m2(ejecucion_id)
+                if reutilizada
+                else any(
+                    u.failed for u in (*evaluation.fitting.units, *evaluation.units)
+                )
+            ),
+            conservar_completada=reutilizada,
         )
-        return resultado
+        return replace(
+            resultado,
+            audit_bundle={**resultado.audit_bundle, "estado_ejecucion": estado},
+        )
+
+    def _publicada_con_fallos_m2(self, ejecucion_id: int) -> bool:
+        """Si la procedencia durable registra una unidad L2 fallida, de todo SKU."""
+        protocolo = protocolo_de_ejecucion(self.conn, ejecucion_id)
+        return protocolo is not None and bool(protocolo[1]["procedencia"]["fallos_m2"])
 
     def _configuracion_efectiva(self, evaluation: EvaluationArtifact) -> dict[str, Any]:
         """Los ajustes de M2 y de la evaluacion que produjeron los resultados.

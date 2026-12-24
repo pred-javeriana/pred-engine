@@ -116,7 +116,9 @@ la compuerta → concatena → `validar_conformidad_o_fallar` →
 `exportar_artefacto_csv` (modo 0444) → `persistir_bitacora`. Con
 `reutilizar=True`, si el artefacto ya existe y la bitacora mas reciente tiene la
 misma huella de corrida y el mismo hash, devuelve ese resultado
-(`ResultadoFase0.reutilizada=True`) en lugar de fallar por WORM.
+(`ResultadoFase0.reutilizada=True`) en lugar de fallar por WORM. Si ninguna
+bitacora coincide, regenera el panel: con los mismos bytes adopta el artefacto y
+escribe su bitacora; con otros, falla por WORM.
 `ResultadoFase0(artefacto, bitacora, bitacora_path, reutilizada)`. No importa
 componentes del Modulo 1.
 

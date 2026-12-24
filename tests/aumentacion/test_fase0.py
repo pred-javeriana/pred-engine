@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import inspect
 import json
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -280,6 +281,26 @@ def test_reutilizar_solo_acepta_la_misma_corrida(tmp_path: Path) -> None:
         ejecutar_fase_0(
             semilla, _directa(semilla_aleatoria=7), data_root=datos, reutilizar=True
         )
+
+
+def test_reutilizar_no_adopta_el_panel_de_un_proceso_simultaneo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    semilla = _semilla(tmp_path)
+    otro = ejecutar_fase_0(semilla, _config(), data_root=tmp_path / "otro")
+    raiz = tmp_path / "data"
+    validar = fase0.validar_conformidad_o_fallar
+
+    def depositar_y_validar(panel):
+        # El otro proceso, identico, deposita mientras este genera su panel.
+        shutil.copy2(otro.artefacto.path, raiz / "raw" / otro.artefacto.path.name)
+        return validar(panel)
+
+    monkeypatch.setattr(fase0, "validar_conformidad_o_fallar", depositar_y_validar)
+    with pytest.raises(WormOverwriteError):
+        ejecutar_fase_0(semilla, _config(), data_root=raiz, reutilizar=True)
+
+    assert not list((raiz / "logs").iterdir())
 
 
 def test_mapeo_a_columna_inexistente_es_rechazado(tmp_path: Path) -> None:

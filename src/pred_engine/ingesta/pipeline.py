@@ -109,8 +109,15 @@ def _publicar_handoff(
     mensaje: str,
     reserve: ReserveCut,
     exclusions: tuple[SkuExclusion, ...] = (),
+    on_conflict: OnConflict,
+    panel_propio: Path | None,
 ) -> Path:
-    """Preserva, valida el contrato 1.4 y persiste el Parquet."""
+    """Preserva, valida el contrato 1.4 y persiste el Parquet.
+
+    Solo reemplaza ``panel_propio``, el panel que ya pertenece a esta entrada; el
+    de otra entrada con el mismo nombre se trata segun ``on_conflict``.
+    """
+    propio = panel_propio is not None and panel_propio.resolve() == destino.resolve()
     escrito = publish_classified_panel(
         topologia.frame,
         destino,
@@ -118,6 +125,7 @@ def _publicar_handoff(
         daily_panel=panel_diario,
         reserve=reserve,
         exclusions=exclusions,
+        on_conflict=None if propio else on_conflict,
     )
     log_ingestion_event(
         _logger,
@@ -178,10 +186,13 @@ def ingest_canonical_csv(
     *,
     data_root: str | Path | None = None,
     on_conflict: OnConflict = "reject",
+    panel_propio: Path | None = None,
 ) -> CsvIngestResult:
     """Deposita y clasifica un CSV con cabeceras canonicas (extras permitidas). Sin LLM.
 
     Deposita en raw/ igual que ``run_ingest`` y devuelve el hash de la fuente.
+    ``panel_propio`` es el Parquet que esta misma fuente ya publico: es el unico
+    de processed/ que se puede reemplazar con otro contenido.
     """
     layout = ensure_data_layout(data_root)
     deposito = deposit_raw(csv_path, data_root=layout.root, on_conflict=on_conflict)
@@ -195,7 +206,7 @@ def ingest_canonical_csv(
     ]
     destino = layout.processed / f"{deposito.path.stem}.parquet"
     assert topologia.reserve is not None
-    _publicar_handoff(
+    destino = _publicar_handoff(
         admitido,
         topologia,
         destino,
@@ -204,6 +215,8 @@ def ingest_canonical_csv(
         mensaje="Handoff 1.4 desde CSV completado",
         reserve=topologia.reserve,
         exclusions=topologia.exclusions,
+        on_conflict=on_conflict,
+        panel_propio=panel_propio,
     )
     return CsvIngestResult(
         source_sha256=deposito.sha256,
@@ -230,8 +243,13 @@ def run_classify_parquet(
     parquet_path: str | Path,
     *,
     data_root: str | Path | None = None,
+    on_conflict: OnConflict = "reject",
 ) -> tuple[TopologyArtifact, Path]:
-    """Reclasifica un artefacto 1.4 publicado con su corte almacenado. Sin LLM."""
+    """Reclasifica un artefacto 1.4 publicado con su corte almacenado. Sin LLM.
+
+    Otro panel del mismo nombre en processed/ no se reemplaza: ``"reject"`` lanza
+    ``RawConflictError`` y ``"keep_both"`` publica con el hash en el nombre.
+    """
     layout = ensure_data_layout(data_root)
     origen = Path(parquet_path).expanduser().resolve()
     # Filas, huella, corte y exclusiones salen de una sola lectura del archivo.
@@ -241,16 +259,17 @@ def run_classify_parquet(
     topologia = _clasificar_panel_diario(
         canonico, corte=meta.reserve, exclusions=meta.exclusions
     )
-    destino = layout.processed / f"{origen.stem}.parquet"
-    _publicar_handoff(
+    destino = _publicar_handoff(
         canonico,
         topologia,
-        destino,
+        layout.processed / f"{origen.stem}.parquet",
         data_root=layout.root,
         file_hash=publicacion.sha256,
         mensaje="Handoff 1.4 desde Parquet completado",
         reserve=meta.reserve,
         exclusions=meta.exclusions,
+        on_conflict=on_conflict,
+        panel_propio=origen,
     )
     return topologia, destino
 
@@ -274,6 +293,7 @@ def run_ingest(
     data_root: str | Path | None = None,
     timeout: float = 30.0,
     on_conflict: OnConflict = "reject",
+    panel_propio: Path | None = None,
 ) -> IngestResult:
     """Deposita, extrae (1.1), diagnostica (1.2), clasifica (1.3) y publica (1.4)."""
     layout = ensure_data_layout(data_root)
@@ -287,7 +307,7 @@ def run_ingest(
     )
     destino = layout.processed / f"{crudo.stem}.parquet"
     assert topologia.reserve is not None
-    _publicar_handoff(
+    destino = _publicar_handoff(
         panel,
         topologia,
         destino,
@@ -296,6 +316,8 @@ def run_ingest(
         mensaje="Pipeline 1.4 completado",
         reserve=topologia.reserve,
         exclusions=topologia.exclusions,
+        on_conflict=on_conflict,
+        panel_propio=panel_propio,
     )
     return IngestResult(
         source=extraido,

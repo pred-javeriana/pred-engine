@@ -304,6 +304,8 @@ class StageExecution:
     # Reloj de pared (epoch, segundos) de la etapa; None si no llego a correr.
     started_at: float | None = None
     finished_at: float | None = None
+    # SKU que la etapa excluyo antes de fallar sin entregar ``output``.
+    exclusions: tuple[SkuExclusion, ...] = ()
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -393,12 +395,12 @@ def summarize_run(result: PipelineResult) -> dict[str, Any]:
             "reserved_days": reserve.reserved_days,
         }
     if fitting is None:
-        if ingestion is not None and ingestion.exclusions:
-            summary["excluded_count"] = len(ingestion.exclusions)
-            summary["exclusions"] = [item.como_dict() for item in ingestion.exclusions]
-        else:
-            summary["excluded_count"] = 0
-            summary["exclusions"] = []
+        # Las de L2 ya incluyen las de L1.
+        exclusiones = result.stages[1].exclusions or (
+            ingestion.exclusions if ingestion is not None else ()
+        )
+        summary["excluded_count"] = len(exclusiones)
+        summary["exclusions"] = [item.como_dict() for item in exclusiones]
         return summary
     evaluation = result.evaluation
     summary["units"] = {"L2": _unit_counts(fitting.units)}
@@ -449,6 +451,14 @@ def ingestion_artifact_from_publication(
 
 class StageUnavailableError(RuntimeError):
     pass
+
+
+class SinCandidatosError(ValueError):
+    """L2 termino sin candidatos; ``exclusions`` nombra cada SKU que salio."""
+
+    def __init__(self, message: str, exclusions: Sequence[SkuExclusion]) -> None:
+        super().__init__(message)
+        self.exclusions = tuple(exclusions)
 
 
 class PronosticoDegeneradoError(ValueError):
@@ -1125,7 +1135,9 @@ class Pipeline:
         if not candidates and not (
             getattr(self.validator, "nativo", False) and any(u.failed for u in units)
         ):
-            raise ValueError(_no_results_message("L2", units, exclusions))
+            raise SinCandidatosError(
+                _no_results_message("L2", units, exclusions), exclusions
+            )
         return FittingArtifact(
             ingestion,
             reserve,
@@ -1244,6 +1256,9 @@ class Pipeline:
                         state="failed",
                         message=str(exc),
                         finished_at=time.time(),
+                        exclusions=exc.exclusions
+                        if isinstance(exc, SinCandidatosError)
+                        else (),
                     )
                     self._emit(
                         "stage_finished",

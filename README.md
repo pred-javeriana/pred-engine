@@ -255,7 +255,9 @@ the same content is reused (`already_present_identical`). The same name with
 **different** content raises `RawConflictError` and writes nothing; with
 `on_conflict="keep_both"` (CLI: `--confirm-overwrite`) the new file is stored as
 `<name>-<first 8 chars of its SHA-256><ext>` and both are kept. `pred-engine
-classify`/`ingest` exit with code 7 on an unconfirmed conflict.
+classify`/`ingest` exit with code 7 on an unconfirmed conflict. The same rule
+protects `processed/`: a panel that another input published under the same name is
+never replaced, also with `classify --parquet`. An input can replace only its own panel.
 
 `classify --csv` rejects, before validation, a CSV that is not UTF-8 or cannot be
 parsed (`ingest.schema_barrier`, exit 3) and a CSV with a canonical column missing

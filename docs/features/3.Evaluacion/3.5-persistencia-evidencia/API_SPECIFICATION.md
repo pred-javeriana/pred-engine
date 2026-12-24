@@ -132,7 +132,8 @@ fecha pronosticada no tiene su fila.
 hermano con extensión `.csv`. Ambos se derivan de SQLite dentro de la
 publicación. Los archivos se preparan antes del renombrado del directorio y
 la vista solo expone la corrida después del commit. Una corrida PUBLICADA no
-se modifica; otra evaluación exige identidad nueva.
+se modifica (solo se reponen los archivos exportados que falten); otra
+evaluación exige identidad nueva.
 
 `consultar` conserva los tipos SQLite: INTEGER -> `Int64`, REAL -> `Float64`,
 TEXT -> `string`. Con `sku` devuelve solo tablas con esa columna. Los NULL

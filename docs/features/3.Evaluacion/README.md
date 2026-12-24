@@ -72,7 +72,10 @@ registrar la ejecución.
 
 - Salida 0: etapas completas y evidencia PUBLICADA.
 - Salida 8: publicación completa con fallos técnicos aislados en M2 o M3.
-- Salida 1: entrada, identidad, base o etapa inválida.
+- Salida 1: entrada, identidad, base o etapa inválida, o ejecución detenida por
+  el operador.
+- La salida sigue el estado durable de la ejecución
+  (`m3.estado_ejecucion`): `completada`, `completada_con_fallos` o `detenida`.
 - Un pipeline de biblioteca sin validador configurado puede conservar L4
   bloqueada. No representa una evaluación realizada.
 
@@ -84,7 +87,10 @@ informes aceptados que publicaron los mismos bytes Parquet y el
 Una ingesta sin declaración hereda el origen de otra que publicó los mismos
 bytes. `ingest` y `classify` rechazan una declaración contraria a la de otro
 informe aceptado de esos bytes: el informe queda `rejected` con el código
-`provenance.origin_conflict`. `run` y `ControladorEvaluacion` usan el mismo
+`provenance.origin_conflict`. Un informe dañado de otra ingesta se omite con un
+aviso en el log; se rechaza el informe dañado de la propia ingesta, el de una
+ingesta que la base asocia a los mismos bytes y, en `run --parquet`, cualquiera
+cuando ningún informe legible reconoce el Parquet. `run` y `ControladorEvaluacion` usan el mismo
 veredicto. La plataforma lo consulta antes de encolar una corrida:
 
 ```bash

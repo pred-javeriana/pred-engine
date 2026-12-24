@@ -215,6 +215,20 @@ def test_informe_canonico_seleccionado_se_valida_estrictamente(tmp_path):
     assert not (root / "runs/bad").exists()
 
 
+def test_run_parquet_ignora_un_informe_ajeno_danado(tmp_path):
+    source, root = fuente(tmp_path), tmp_path / "data"
+    db = crear_base_plataforma(tmp_path / "central.db")
+    assert main(["classify", "--csv", str(source), "--data-root", str(root)]) == 0
+    path = root / "ingestas" / f"{sha256_file(source)}.json"
+    parquet = root / json.loads(path.read_text())["published"]["parquet_path"]
+    (path.parent / f"{'0' * 64}.json").write_text("{bad")
+    assert ejecutar(parquet, root, db, "ajeno", parquet=True) == 0
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("SELECT ingesta_sha256 FROM m3_corridas").fetchall() == [
+            (sha256_file(source),)
+        ]
+
+
 def test_receta_local_incompatible_antes_de_m3_queda_rechazada(tmp_path):
     from datetime import UTC, datetime
 

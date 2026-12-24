@@ -9,11 +9,17 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from pred_engine.comun.logger import get_logger
+
 if TYPE_CHECKING:
     from pred_engine.ingesta.informe import IngestReportFile
+
+
+_logger = get_logger(__name__)
 
 
 class OrigenIncompatibleError(ValueError):
@@ -49,10 +55,13 @@ def origen_ingesta(
     canonico de la ingesta, los informes aceptados de esos mismos bytes y el
     ``datos_sinteticos`` de la configuracion de cada ejecucion. ``declarada`` se
     suma a ellas. Solo lee: sin ``conn`` consulta solo los informes M1.
+
+    Un informe danado de la ingesta, o de otra que la base asocia a los mismos
+    bytes, se rechaza; uno ajeno se omite con un aviso.
     """
     if declarada is not None and type(declarada) is not bool:
         raise ValueError("el origen debe ser booleano o nulo")
-    informes = _informes_m1(Path(data_root))
+    informes, danados = informes_m1(Path(data_root))
     columnas = _columnas_m3(conn)
     huellas = set() if ingesta_ref_m1 is None else {ingesta_ref_m1}
     propio = informes.get(ingesta_sha256)
@@ -86,6 +95,9 @@ def origen_ingesta(
                     (huella,),
                 )
             )
+    for sha in sorted((mismos_bytes | {ingesta_sha256}) & danados.keys()):
+        raise danados[sha]
+    avisar_informes_danados(danados)
     origenes: dict[bool, str] = {}
     if propio is not None and propio.source_file.datos_sinteticos is not None:
         origenes.setdefault(propio.source_file.datos_sinteticos, "su informe M1")
@@ -114,18 +126,36 @@ def origen_ingesta(
     return next(iter(origenes), None)
 
 
-def _informes_m1(data_root: Path) -> dict[str, IngestReportFile]:
-    """Informes M1 canonicos por ingesta; no crea el arbol de datos."""
+def informes_m1(
+    data_root: Path,
+) -> tuple[dict[str, IngestReportFile], dict[str, ValueError]]:
+    """Informes M1 canonicos por ingesta y el error de cada informe danado.
+
+    Quien llama decide si un informe danado le concierne. No crea el arbol de
+    datos.
+    """
     from pred_engine.ingesta.informe import IngestReportFile
 
     carpeta = data_root / "ingestas"
-    informes = {}
+    informes: dict[str, IngestReportFile] = {}
+    danados: dict[str, ValueError] = {}
     for path in sorted(carpeta.glob("[0-9a-f]" * 64 + ".json")):
-        informe = IngestReportFile.model_validate_json(path.read_text())
-        if informe.ingest_id != path.stem or informe.source_file.sha256 != path.stem:
-            raise ValueError("la procedencia M1 tiene identidades incompatibles")
+        try:
+            informe = IngestReportFile.model_validate_json(path.read_bytes())
+            if {informe.ingest_id, informe.source_file.sha256} != {path.stem}:
+                raise ValueError("la procedencia M1 tiene identidades incompatibles")
+        except (ValueError, OSError) as exc:
+            error = ValueError(f"informe de ingesta danado {path.name}: {exc}")
+            error.__cause__ = exc
+            danados[path.stem] = error
+            continue
         informes[path.stem] = informe
-    return informes
+    return informes, danados
+
+
+def avisar_informes_danados(danados: Mapping[str, ValueError]) -> None:
+    for error in danados.values():
+        _logger.warning("Se omite un informe ajeno: %s", error)
 
 
 def _columnas_m3(conn: sqlite3.Connection | None) -> dict[str, set[str]]:

@@ -25,7 +25,7 @@ el handoff hacia el Modulo 1.
 | --- | --- | --- |
 | 0.4-A1 | `contrato` | Contrato versionado (`CONTRACT_VERSION`) de las 4 columnas `sku_id, timestamp, demand_qty, lead_time_days`, orden canonico, `timestamp` ISO 8601. |
 | 0.4-A2 | `conformidad.validar_conformidad_o_fallar` | Verifica presencia, orden y tipo de columnas + leyes de valor; `SchemaConformanceError` (critico) ante cualquier desviacion; genera reporte en toda ejecucion. |
-| 0.4-B1 | `worm.escribir_una_sola_vez` | Guarda WORM: resuelve `raw/` desde `PRED_DATA_ROOT`, aborta si el destino existe, rechaza rutas absolutas y nombres con directorios. |
+| 0.4-B1 | `worm.escribir_una_sola_vez` | Guarda WORM: resuelve `raw/` desde `PRED_DATA_ROOT`, aborta si el destino existe, escribe en un temporal que renombra al terminar, rechaza rutas absolutas y nombres con directorios. |
 | 0.4-B2 | `exportador_csv.exportar_artefacto_csv` | Valida → serializa a CSV en orden canonico → delega en la guarda WORM → registra hash SHA-256 y conteo de filas (exige 50 000+). |
 | 0.4-C1 | `fase0.ejecutar_fase_0` / `main` | Orquestador One-Shot: semilla → remuestreo (MBB + rechazo) → compuerta → conformidad → exportador. **No importa `pred_engine.ingesta` ni `pred_engine.forecasting`.** |
 | 0.4-C2 | `bitacora` | Bitacora estructurada JSON (semilla, tasa de rechazo, rectificaciones, hash); se persiste en `{data_root}/logs/`, nunca en `raw/`. |
@@ -51,6 +51,8 @@ uv run pred-engine-fase0 inventory_data.csv \
   mismo hash. El CSV se deposita en `data/raw/panel_sintetico_fase0.csv` en
   modo 0444. Un segundo intento falla con `WormOverwriteError`, salvo con
   `--reutilizar` y la misma corrida (misma huella), que reutiliza el artefacto.
+  Sin bitacora que lo describa, `--reutilizar` regenera el panel y adopta el
+  depositado solo si sus bytes son iguales.
 - Los errores esperables (semilla ausente, columnas faltantes, compuerta
   agotada, WORM) se informan en una linea `error: ...` con codigo 1.
 

@@ -228,3 +228,120 @@ def test_classify_rechaza_filas_con_fecha_posterior_a_la_ingesta(
     assert "2099-01-01" in error["detail"]
     assert error["column"] == "timestamp"
     assert not (raiz / "processed" / "ventas.parquet").exists()
+
+
+def _clasificar(raiz: Path, opcion: str, ruta: Path, *extra: str) -> int:
+    return cli.main(["classify", opcion, str(ruta), "--data-root", str(raiz), *extra])
+
+
+def test_classify_parquet_no_reemplaza_otro_panel_del_mismo_nombre(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    raiz, otra = tmp_path / "data", tmp_path / "otra"
+    assert _clasificar(raiz, "--csv", _csv(tmp_path / "a" / "ventas.csv")) == 0
+    ajeno = _csv(tmp_path / "b" / "ventas.csv", salto=3)
+    assert _clasificar(otra, "--csv", ajeno) == 0
+    publicado = raiz / "processed" / "ventas.parquet"
+    entrante = otra / "processed" / "ventas.parquet"
+    antes, nuevo = publicado.read_bytes(), entrante.read_bytes()
+    assert antes != nuevo
+    capsys.readouterr()
+
+    assert _clasificar(raiz, "--parquet", entrante) == 7
+
+    error = capsys.readouterr().err
+    assert "processed/ventas.parquet ya existe con otro contenido" in error
+    assert "informe:" not in error
+    assert publicado.read_bytes() == antes
+    assert [p.name for p in publicado.parent.iterdir()] == ["ventas.parquet"]
+
+    # Confirmar conserva ambos y repetirlo no crea una tercera copia.
+    for _ in range(2):
+        assert _clasificar(raiz, "--parquet", entrante, "--confirm-overwrite") == 0
+        copia = raiz / "processed" / f"ventas-{_sha(entrante)[:8]}.parquet"
+        assert str(copia) in capsys.readouterr().out
+        assert publicado.read_bytes() == antes
+        assert copia.read_bytes() == nuevo
+        assert len(list(publicado.parent.iterdir())) == 2
+
+
+def test_classify_parquet_se_puede_repetir_con_el_mismo_panel(tmp_path: Path) -> None:
+    raiz, otra = tmp_path / "data", tmp_path / "otra"
+    assert _clasificar(otra, "--csv", _csv(tmp_path / "ventas.csv")) == 0
+    entrante = otra / "processed" / "ventas.parquet"
+
+    # Primera vez, repeticion identica y el propio archivo publicado.
+    assert _clasificar(raiz, "--parquet", entrante) == 0
+    assert _clasificar(raiz, "--parquet", entrante) == 0
+    assert _clasificar(raiz, "--parquet", raiz / "processed" / "ventas.parquet") == 0
+    assert (raiz / "processed" / "ventas.parquet").read_bytes() == entrante.read_bytes()
+
+
+def test_classify_csv_no_reemplaza_un_panel_publicado_desde_parquet(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    raiz, otra = tmp_path / "data", tmp_path / "otra"
+    assert _clasificar(otra, "--csv", _csv(tmp_path / "a" / "ventas.csv")) == 0
+    assert _clasificar(raiz, "--parquet", otra / "processed" / "ventas.parquet") == 0
+    publicado = raiz / "processed" / "ventas.parquet"
+    antes = publicado.read_bytes()
+    nuevo = _csv(tmp_path / "b" / "ventas.csv", salto=3)
+    capsys.readouterr()
+
+    assert _clasificar(raiz, "--csv", nuevo) == 7
+
+    assert "processed/ventas.parquet ya existe" in capsys.readouterr().err
+    assert publicado.read_bytes() == antes
+    assert _informe(raiz, nuevo)["status"] == "needs_confirmation"
+
+    assert _clasificar(raiz, "--csv", nuevo, "--confirm-overwrite") == 0
+    assert publicado.read_bytes() == antes
+    informe = _informe(raiz, nuevo)
+    assert informe["status"] == "accepted"
+    ruta = raiz / informe["published"]["parquet_path"]  # type: ignore[index]
+    assert ruta != publicado and ruta.is_file()
+
+
+def test_classify_csv_repone_su_propio_panel_alterado(tmp_path: Path) -> None:
+    raiz = tmp_path / "data"
+    csv = _csv(tmp_path / "ventas.csv")
+    assert _clasificar(raiz, "--csv", csv) == 0
+    publicado = raiz / "processed" / "ventas.parquet"
+    antes = publicado.read_bytes()
+    publicado.write_bytes(b"alterado")
+
+    assert _clasificar(raiz, "--csv", csv) == 0
+
+    assert publicado.read_bytes() == antes
+
+
+@pytest.mark.parametrize("contenido", ["{roto", '{"schema": "otro"}', "otra_identidad"])
+def test_classify_ignora_con_aviso_un_informe_ajeno_danado(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, contenido: str
+) -> None:
+    raiz = tmp_path / "data"
+    ajeno = _csv(tmp_path / "a" / "ajeno.csv", salto=3)
+    assert _clasificar(raiz, "--csv", ajeno) == 0
+    danado = raiz / "ingestas" / f"{_sha(ajeno)}.json"
+    if contenido == "otra_identidad":
+        contenido = danado.read_text().replace(_sha(ajeno), "0" * 64)
+    danado.write_text(contenido)
+    nuevo = _csv(tmp_path / "b" / "ventas.csv")
+
+    assert _clasificar(raiz, "--csv", nuevo) == 0
+
+    assert _informe(raiz, nuevo)["status"] == "accepted"
+    assert danado.read_text() == contenido
+    avisos = [r for r in caplog.records if danado.name in r.getMessage()]
+    assert avisos and {r.levelname for r in avisos} == {"WARNING"}
+
+
+def test_classify_rechaza_su_propio_informe_danado(tmp_path: Path) -> None:
+    raiz = tmp_path / "data"
+    csv = _csv(tmp_path / "ventas.csv")
+    assert _clasificar(raiz, "--csv", csv) == 0
+    propio = raiz / "ingestas" / f"{_sha(csv)}.json"
+    propio.write_text("{roto")
+
+    assert _clasificar(raiz, "--csv", csv) == 1
+    assert propio.read_text() == "{roto"

@@ -447,12 +447,23 @@ def ingest_csv_with_report(
     error: Exception | None = None
     try:
         deposito = deposit_raw(origen, data_root=layout.root, on_conflict=on_conflict)
+        propio = _panel_publicado(layout.root, sha256)
         # Ya esta en raw/: las rutas de ingesta lo reconocen sin copiarlo de nuevo.
         if provider is None:
-            resultado = ingest_canonical_csv(deposito.path, data_root=layout.root)
+            resultado = ingest_canonical_csv(
+                deposito.path,
+                data_root=layout.root,
+                on_conflict=on_conflict,
+                panel_propio=propio,
+            )
         else:
             resultado = run_ingest(
-                deposito.path, provider, data_root=layout.root, timeout=timeout
+                deposito.path,
+                provider,
+                data_root=layout.root,
+                timeout=timeout,
+                on_conflict=on_conflict,
+                panel_propio=propio,
             )
     except Exception as exc:  # noqa: BLE001 - se registra en el informe y se devuelve
         error = exc
@@ -491,6 +502,16 @@ def ingest_csv_with_report(
     else:
         ruta = write_ingest_report(informe, layout.root)
     return ReportedIngest(report=informe, path=ruta, result=resultado, error=error)
+
+
+def _panel_publicado(raiz: Path, sha256: str) -> Path | None:
+    """Parquet que esa fuente ya publico, segun su propio informe."""
+    path = report_path(raiz, sha256)
+    if not path.exists():
+        return None
+    publicado = IngestReportFile.model_validate_json(path.read_text()).published
+    # Una ruta absoluta reemplaza a la raiz al unirlas.
+    return None if publicado is None else raiz / publicado.parquet_path
 
 
 def _ya_aceptada(ruta: Path) -> bool:

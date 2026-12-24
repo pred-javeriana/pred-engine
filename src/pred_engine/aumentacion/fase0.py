@@ -315,8 +315,10 @@ def ejecutar_fase_0(
     """Ejecuta la Fase 0 de extremo a extremo y devuelve el artefacto + bitacora.
 
     Con ``reutilizar=True`` una segunda invocacion identica (misma semilla y
-    configuracion) devuelve el artefacto WORM ya depositado en lugar de fallar;
-    cualquier otra corrida sobre el mismo destino sigue siendo rechazada.
+    configuracion) devuelve el artefacto WORM ya depositado en lugar de fallar.
+    Si ninguna bitacora lo describe (el proceso cayo despues de depositarlo), se
+    regenera el panel y se adopta el depositado solo si sus bytes son iguales.
+    Cualquier otra corrida sobre el mismo destino sigue siendo rechazada.
     """
     config = config or ConfiguracionCorrida()
     iniciada_en = datetime.now(UTC).isoformat()
@@ -325,7 +327,10 @@ def ejecutar_fase_0(
     huella = huella_corrida(config, semilla_sha)
 
     destino = resolver_ruta_artefacto(config.nombre_artefacto, data_root=data_root)
-    if reutilizar and destino.exists():
+    # Solo se adopta un panel que ya estaba al empezar: el que aparece despues es de
+    # otro proceso en curso, y continuar duplicaria su corrida.
+    adoptar = reutilizar and destino.exists()
+    if adoptar:
         previa = _corrida_previa(destino, huella, data_root=data_root)
         if previa is not None:
             _logger.info("Fase 0 reutilizada: %s (huella %s)", destino, huella[:12])
@@ -394,6 +399,7 @@ def ejecutar_fase_0(
         config.nombre_artefacto,
         data_root=data_root,
         minimo_filas=config.minimo_filas,
+        adoptar_identico=adoptar,
     )
 
     tasa_rechazo = (
@@ -437,6 +443,7 @@ def ejecutar_fase_0(
         artefacto=artefacto,
         bitacora=bitacora,
         bitacora_path=bitacora_path,
+        reutilizada=adoptar,
     )
 
 

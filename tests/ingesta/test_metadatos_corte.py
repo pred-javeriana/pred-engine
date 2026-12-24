@@ -1000,8 +1000,16 @@ def test_s4_resumen_de_l2_fallida_conserva_su_reserva(
     assert resumen["exclusions"] == [
         {
             "sku_id": "SKU-TARDIO",
-            "cause": "lanzado despues del corte",
-            "code": None,
-        }
+            "cause": "sin historia admisible: lanzado despues del corte",
+            "code": "eligibility.no_admissible_history",
+        },
+        {
+            "sku_id": "SKU-CORTO",
+            "cause": "historia admisible insuficiente: 28 dias, se requieren 63 "
+            "(min_train + horizonte + 3 pasos)",
+            "code": "eligibility.insufficient_history",
+            "facts": {"history": {"required": 63, "available": 28}},
+        },
     ]
+    assert topologia["excluded_count"] == resumen["excluded_count"] == 2
     assert topologia["t_star"] == resumen["reserve"]["t_star"]

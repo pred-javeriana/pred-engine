@@ -7,11 +7,12 @@ variable de entorno; no se admiten rutas absolutas ni nombres con separadores.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from pred_engine.aumentacion.errores import WormOverwriteError
-from pred_engine.aumentacion.rutas import resolver_rutas
+from pred_engine.aumentacion.rutas import hash_sha256_archivo, resolver_rutas
 from pred_engine.comun.logger import get_logger
 
 _logger = get_logger(__name__)
@@ -54,24 +55,48 @@ def escribir_una_sola_vez(
     escritor: EscritorArtefacto,
     *,
     data_root: str | Path | None = None,
+    adoptar_identico: bool = False,
 ) -> Path:
-    """Ejecuta ``escritor(destino)`` solo si el artefacto no existe todavia.
+    """Deposita lo que escribe ``escritor`` solo si el artefacto no existe todavia.
+
+    ``escritor`` recibe un temporal del mismo directorio, que se renombra al
+    terminar: una caida a mitad de la escritura no deja un artefacto parcial.
 
     Eleva :class:`WormOverwriteError` cuando el archivo destino ya existe,
-    preservando la inmutabilidad del almacenamiento crudo.
+    preservando la inmutabilidad del almacenamiento crudo. Con
+    ``adoptar_identico``, un destino con los mismos bytes se acepta sin tocarlo.
     """
     destino = resolver_ruta_artefacto(nombre, data_root=data_root)
-    if destino.exists():
-        _logger.critical("Violacion WORM: intento de sobrescritura en %s", destino)
-        raise WormOverwriteError(destino)
+    if destino.exists() and not adoptar_identico:
+        raise _violacion(destino)
 
-    escritor(destino)
-
-    if not destino.is_file():
-        raise RuntimeError(
-            f"el escritor no materializo el artefacto esperado en {destino}"
-        )
-    # Solo lectura tambien a nivel de sistema de archivos, no solo por codigo.
-    destino.chmod(0o444)
+    # Conserva la extension: pandas deduce de ella la compresion.
+    temporal = destino.with_name(f".{os.getpid()}.part.{destino.name}")
+    try:
+        escritor(temporal)
+        if not temporal.is_file():
+            raise RuntimeError(
+                f"el escritor no materializo el artefacto esperado en {destino}"
+            )
+        # El destino pudo aparecer mientras se escribia el temporal.
+        if not destino.exists():
+            # Solo lectura tambien a nivel de sistema de archivos, no solo por codigo.
+            temporal.chmod(0o444)
+            os.replace(temporal, destino)
+        elif not adoptar_identico or hash_sha256_archivo(
+            destino
+        ) != hash_sha256_archivo(temporal):
+            raise _violacion(destino)
+        else:
+            destino.chmod(0o444)
+            _logger.info("Artefacto identico ya depositado: %s", destino)
+            return destino
+    finally:
+        temporal.unlink(missing_ok=True)
     _logger.info("Artefacto depositado bajo politica WORM: %s", destino)
     return destino
+
+
+def _violacion(destino: Path) -> WormOverwriteError:
+    _logger.critical("Violacion WORM: intento de sobrescritura en %s", destino)
+    return WormOverwriteError(destino)
